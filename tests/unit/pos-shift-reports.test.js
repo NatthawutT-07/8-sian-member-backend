@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeShiftSales, shiftReport, claimShiftOutput } from '../../src/pos/shift-reports.js';
+import { summarizeShiftSales, shiftReport, claimShiftOutput } from '../../src/pos1/shift-reports.js';
 
 test('shift totals separate net cash/transfer, coupon discounts, price changes and negative items', () => {
   const result = summarizeShiftSales([

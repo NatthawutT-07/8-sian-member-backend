@@ -1,0 +1,158 @@
+# อัปเดต POS V2 0.1.6 บน backend เดิม
+
+POS2 ใช้ server และ DATABASE_URL เดิม บัญชีพนักงานอ่านจาก PosUser เดิม ส่วนบิล เมนู คิวครัว และ session แยกในตาราง Pos2* ไม่ต้องสร้าง database หรือบัญชีพนักงานซ้ำ
+
+โค้ด POS1 ย้ายจาก src/pos เป็น src/pos1 แต่ URL /api/pos และ /api/admin/pos ยังเหมือนเดิม
+
+## อัปเดตบน Droplet / PM2
+
+ใช้ผู้ใช้ deploy และ Node.js 22 ตาม [คู่มือ Droplet](DEPLOY-DROPLET.md) การ push GitHub ไม่ได้ pull โค้ดหรือรัน migration บน Droplet ให้เอง
+
+1. เข้า server แล้วตรวจโค้ดและ process เดิม:
+
+```bash
+ssh deploy@168.144.134.249
+cd /home/deploy/8-sian-member-backend
+git status --short
+git rev-parse --short HEAD
+pm2 status
+```
+
+ถ้ามีไฟล์แก้ค้างบน server ให้เก็บการแก้ไขก่อน pull คง .env เดิมไว้ ตรวจชื่อ database จาก DATABASE_URL ของ server ก่อนสำรอง ตัวอย่างในคู่มือเดิมใช้ sian_member; เครื่องพัฒนาใช้ member ซึ่งเป็นคนละฐานข้อมูลกัน
+
+2. สำรองฐานข้อมูลเดิมก่อน migration ตัวอย่างเมื่อชื่อฐานข้อมูลจริงคือ sian_member:
+
+```bash
+mkdir -p ~/backups
+chmod 700 ~/backups
+umask 077
+pos2_backup="$HOME/backups/sian_member-pos2-$(date -u +%Y%m%dT%H%M%SZ).dump"
+sudo -u postgres pg_dump -Fc sian_member > "$pos2_backup"
+test -s "$pos2_backup"
+pg_restore --list "$pos2_backup"
+```
+
+ตรวจว่า backup สำเร็จก่อนขั้นถัดไป เปลี่ยนชื่อ sian_member ให้ตรงฐานข้อมูลจริงหาก server ตั้งไว้ต่างกัน
+
+3. ดึงโค้ดและอัปเดตในช่วงหยุดใช้งานสั้น ๆ:
+
+```bash
+git pull --ff-only origin main
+pm2 stop 8sian-backend
+npm ci && npm run generate && npm run migrate
+```
+
+ตรวจว่าทั้งสามคำสั่ง npm ผ่านก่อน restart; หากไม่ผ่านให้แก้ error ก่อน ห้ามใช้ prisma migrate reset, db push --force-reset หรือลบฐานข้อมูลเดิม
+
+4. ตรวจ .env ของ server โดยเก็บ DATABASE_URL และค่าเดิมที่ใช้งานไว้อย่างครบถ้วน:
+
+```dotenv
+NODE_ENV=production
+PORT=3001
+FRONTEND_ORIGIN=https://8sianracha.com
+POS_ORIGIN=https://api.8sianracha.com
+POS2_ORIGIN=https://8sianracha.com
+```
+
+FRONTEND_ORIGIN/POS2_ORIGIN ต้องตรงโดเมนเว็บไซต์จริง ไม่มี path หรือ slash ท้าย ส่วน POS_ORIGIN ให้คงค่าที่แอป POS เดิมส่งอยู่ APK V2 รุ่นนี้ส่ง https://api.8sianracha.com อย่าสร้าง .env ทับไฟล์เดิมจากตัวอย่างทั้งไฟล์
+
+5. เปิดแอปและตรวจสถานะ:
+
+```bash
+pm2 restart 8sian-backend --update-env
+pm2 save
+pm2 status
+curl --fail-with-body http://127.0.0.1:3001/api/health
+curl --fail-with-body https://api.8sianracha.com/api/health
+curl --fail-with-body https://api.8sianracha.com/api/pos2/status
+pm2 logs 8sian-backend --lines 50 --nostream
+```
+
+health ควรได้ {"status":"ok"} และ POS2 status มี status: ready; status ของ POS2 อย่างเดียวไม่ได้ตรวจฐานข้อมูล ต้องทดสอบ login และเปิดบิลด้วย
+
+## Migration ที่เพิ่ม
+
+npm run migrate ใช้ prisma migrate deploy และรันเฉพาะ migration ที่ server ยังไม่มี:
+
+| Migration | ผล |
+| --- | --- |
+| 202612230001_pos2_counter | ตาราง POS2 และแพ็กเกจตั้งต้น |
+| 202612230002_pos2_android_print | งานพิมพ์ Android |
+| 202612230003_pos2_pos_user_sessions | session POS2 ผูก PosUser; ยกเลิกเฉพาะ session V2 แบบเก่า |
+| 202612240001_pos2_mixed_payment | ยอดโอนสำหรับเงินสดและเงินโอน |
+| 202612240002_pos2_kitchen_queue | เลขคิวถาวรและเติมเลขให้คิวเก่า |
+
+migration เหล่านี้รักษาบิลและยอดเงินเดิม เลขคิวเรียงต่อเนื่อง ไม่เริ่มใหม่รายวัน และอาจมีเลขเว้นจาก transaction ที่ไม่สำเร็จได้
+
+## Nginx และสถานะอาหารทันที
+
+หน้าลูกค้าใช้ SSE เชื่อมต่อค้างไว้ เมื่อมีการเปลี่ยนสถานะจะโหลดเฉพาะโต๊ะนั้น heartbeat ไม่ query ฐานข้อมูล
+
+รุ่นนี้ใช้ backend process เดียว / PM2 fork 1 instance การขยายหลาย instance ต้องเพิ่ม shared event broker ก่อน ไม่ใช้ PM2 cluster หลาย worker กับ SSE ของรุ่นนี้
+
+ในไฟล์ Nginx เดิมของ API ให้เพิ่ม location ต่อไปนี้ภายใน server ที่ให้บริการ HTTPS โดยเก็บ SSL, location และค่าที่มีอยู่ไว้:
+
+```nginx
+location ~ "^/api/pos2/order/[a-f0-9]{64}/events$" {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 75s;
+}
+```
+
+ตัวอย่างนี้อิง Nginx เป็น proxy ชั้นเดียวตามคู่มือเดิม วาง regex นี้ก่อน regex ทั่วไปที่อาจครอบเส้นทาง /api หากมี ตรวจและ reload เฉพาะเมื่อ config ผ่าน:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+## อัปเดต frontend และ APK
+
+Deploy repository 8-sian-member-frontend จาก main หลัง backend พร้อม โดยตั้ง build variables:
+
+```dotenv
+VITE_API_URL=https://api.8sianracha.com
+VITE_POS2_PUBLIC_URL=https://8sianracha.com
+```
+
+Build: npm ci && npm run build, output: dist, คง SPA fallback สำหรับ /pos-v2/* ให้เปิด index.html ได้ หาก Cloudflare Pages ผูก main ไว้ การ push จะเริ่ม deploy ตามการตั้งค่าบนบริการนั้น
+
+ติดตั้ง APK POS V2 0.1.6 ทับรุ่น V2 เดิมด้วย signing key เดิม บัญชี PosUser role USER ใช้เคาน์เตอร์; CHEF ใช้ครัว; จัดการราคาใช้ Admin บนเว็บ /pos-v2/manage
+
+## ทดสอบหลังอัปเดต
+
+1. เข้า /pos-v2/manage ด้วย Admin ตรวจแพ็กเกจและราคา
+2. เข้า /pos-v2/counter ด้วย PosUser USER เปิดโต๊ะทดสอบและพิมพ์ QR
+3. สแกนจากโทรศัพท์ ส่งเมนูเพิ่ม: แสดงรออาหารและยังไม่รวมในยอดบิล
+4. เข้า /pos-v2/kitchen ด้วย CHEF: ตรวจเลขคิว เลือกคิว กดรับงาน แล้วทำเสร็จ
+5. หน้าลูกค้าอัปเดตอาหารและยอดโดยไม่ refresh เอง
+6. เคาน์เตอร์แตะโต๊ะเดิม: โหลดบิลล่าสุดและยอดที่รวมอาหารทำเสร็จแล้ว ปุ่มรับชำระตรวจข้อมูลอีกครั้ง
+7. ทดสอบเงินสด เงินโอน และจ่ายผสม เงินทอนต้องถูกต้อง
+8. ปิดบิลแล้ว QR เก่าใช้สั่งต่อไม่ได้ เปิดโต๊ะหมายเลขเดิมรอบใหม่ต้องได้ QR ใหม่
+9. ทดสอบ POS1 เดิมและสมาชิกยัง login ได้
+
+## อัปเดตบน PC สำหรับพัฒนา
+
+จาก root workspace ให้หยุด backend ก่อนสร้าง Prisma client บน Windows เพื่อไม่ให้ DLL ถูกล็อก:
+
+```powershell
+npm.cmd install
+npm.cmd run generate -w backend
+npm.cmd run migrate -w backend
+npm.cmd run dev:backend
+# อีก terminal
+npm.cmd run dev:frontend
+```
+
+เปิด http://localhost:5173/pos-v2/counter และ /pos-v2/kitchen หากใช้ entry แยกให้ npm.cmd run dev:pos-v2 ที่ port 5174 การ migrate บน PC ไม่ได้อัปเดตฐานข้อมูล Droplet
+
+## การตรวจในโครงการ
+
+npm test และ npm run test:pos2 จาก backend; test:pos2 สร้างและลบ schema ทดสอบของตัวเอง ไม่ reset ฐานข้อมูลร้าน แต่ต้องมีสิทธิ์ CREATE SCHEMA จึงควรรันใน development/test environment

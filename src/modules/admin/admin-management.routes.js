@@ -106,7 +106,10 @@ export async function deleteManagedRecord(tx, resource, id, data, actor) {
     linked =
       (await tx.posSale.count({ where: { actor: id } })) +
       (await tx.posShift.count({ where: { OR: [{ openedBy: id }, { closedBy: id }] } })) +
-      (await tx.posCouponReservation.count({ where: { actor: id } }));
+      (await tx.posCouponReservation.count({ where: { actor: id } })) +
+      (await tx.pos2Bill.count({ where: { OR: [{ openedBy: id }, { paidBy: id }] } })) +
+      (await tx.pos2KitchenTicket.count({ where: { createdBy: id } })) +
+      (await tx.pos2PrintJob.count({ where: { actor: id } }));
   if (linked)
     throw fail(
       resource === 'members'
@@ -249,8 +252,10 @@ export function mountAdminManagement(app, db) {
             data,
             select: { id: true, username: true, displayName: true, role: true, active: true },
           });
-          if (!data.active || (data.role && data.role !== previous?.role))
+          if (!data.active || (data.role && data.role !== previous?.role)) {
             await tx.posSession.deleteMany({ where: { userId: user.id } });
+            await tx.pos2StaffSession.deleteMany({ where: { userId: user.id } });
+          }
           await audit(tx, req.admin.id, 'POS_USER_UPDATE', {
             userId: user.id,
             active: data.active,
@@ -276,6 +281,7 @@ export function mountAdminManagement(app, db) {
         return transaction(async (tx) => {
           await tx.posUser.update({ where: { id: req.params.id }, data: { passwordHash } });
           await tx.posSession.deleteMany({ where: { userId: req.params.id } });
+          await tx.pos2StaffSession.deleteMany({ where: { userId: req.params.id } });
           await audit(tx, req.admin.id, 'POS_USER_PASSWORD', {
             userId: req.params.id,
             reason: data.reason,

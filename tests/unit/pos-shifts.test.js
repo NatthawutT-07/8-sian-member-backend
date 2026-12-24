@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayRange, businessDate, openInput, closeInput, closeShift, salesSummary } from '../../src/pos/shifts.js';
+import { dayRange, businessDate, openInput, closeInput, closeShift, salesSummary } from '../../src/pos1/shifts.js';
 
 test('daily and closing totals split mixed sales without duplicating revenue', async () => {
   const db = { posSale: { groupBy: async (query) => {

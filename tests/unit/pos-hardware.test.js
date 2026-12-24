@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claimSaleOutput } from '../../src/pos/hardware.js';
+import { claimSaleOutput } from '../../src/pos1/hardware.js';
 
 test('automatic output claims are unique across concurrent clients and server restarts', async () => {
   const ids = new Set();

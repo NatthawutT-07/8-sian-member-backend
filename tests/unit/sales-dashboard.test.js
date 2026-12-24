@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeDashboardSales } from '../../src/pos/sales-dashboard.js';
+import { summarizeDashboardSales } from '../../src/pos1/sales-dashboard.js';
 import { mountAdminPosReports } from '../../src/modules/admin/admin-pos-reports.routes.js';
 
 test('dashboard reconciles mixed tenders, coupons, historical prices, free items and Bangkok dates', () => {

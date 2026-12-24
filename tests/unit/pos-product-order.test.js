@@ -5,8 +5,8 @@ import {
   productOrderInput,
   saveProductOrder,
   productOrderBy,
-} from '../../src/pos/product-order.js';
-import { mountPosAdmin } from '../../src/pos/admin.routes.js';
+} from '../../src/pos1/product-order.js';
+import { mountPosAdmin } from '../../src/pos1/admin.routes.js';
 
 const products = [
   { id: randomUUID(), active: true },

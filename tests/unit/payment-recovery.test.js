@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recoverPayment, cancelledPaymentId } from '../../src/pos/payment-recovery.js';
-import { completeSale } from '../../src/pos/checkout.js';
+import { recoverPayment, cancelledPaymentId } from '../../src/pos1/payment-recovery.js';
+import { completeSale } from '../../src/pos1/checkout.js';
 
 const key = '14c628f5-819d-44ef-acf0-f80d600c141e';
 const shiftId = '4566cad7-b7bb-49dd-9a85-07ebd3878f36';

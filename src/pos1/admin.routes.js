@@ -111,7 +111,10 @@ export function mountPosAdmin(app, db) {
         data,
         select: userSelect,
       });
-      if (!data.active) await tx.posSession.deleteMany({ where: { userId: user.id } });
+      if (!data.active) {
+        await tx.posSession.deleteMany({ where: { userId: user.id } });
+        await tx.pos2StaffSession.deleteMany({ where: { userId: user.id } });
+      }
       await tx.auditLog.create({
         data: {
           actor: req.admin.id,

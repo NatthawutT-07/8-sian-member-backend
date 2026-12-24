@@ -2,6 +2,8 @@
 
 ดู [โครงสร้างไฟล์และจุดแก้ไข](docs/STRUCTURE.md) ก่อนเพิ่มหรือปรับ API
 
+POS V2: ดู [อัปเดต backend, migration, PM2 และ Nginx](docs/POS2-UPDATE.md)
+
 Deploy บน Droplet ด้วย PM2: ดู [คู่มือ deploy ประวัติปัญหา และการแก้ไขครั้งถัดไป](docs/DEPLOY-DROPLET.md)
 
 Node.js Express API, PostgreSQL และ Prisma สำหรับสมัครสมาชิกด้วยเบอร์โทรและรหัสผ่าน ไม่ใช้ LINE หรือ SMS
@@ -160,3 +162,8 @@ Deployment uses Node.js 22 (package.json engines and .node-version).
 DigitalOcean App Platform: select main, source directory `/`, enable Autodeploy. Build with `npm ci && npm run generate`; run `npm run migrate && npm start`; HTTP port 3001; health check `/api/health`. Set DATABASE_URL as a secret, FRONTEND_ORIGIN to the exact frontend HTTPS origin, NODE_ENV=production and PORT=3001. Supply these variables before the first deployment.
 
 Reference: https://docs.digitalocean.com/products/app-platform/reference/buildpacks/nodejs/
+# โครงสร้าง POS หลายรุ่น
+
+POS เดิมย้ายจาก `src/pos` ไป `src/pos1` โดยคง URL API เดิม ส่วนหน้าบ้าน `pos-v2` และ `pos-v3` ใช้โมดูลแยกที่ `src/pos2` และ `src/pos3` และ prefix `/api/pos2`, `/api/pos3` ตามลำดับ ทั้งหมดรันใน server เดียว
+
+POS2 มีเคาน์เตอร์ จัดการเมนู คิวครัว เว็บลูกค้าสั่งเพิ่ม และรับเงินแล้ว โดยใช้ตาราง `Pos2*` และ session แยก ดู [คู่มือโมดูล POS2](src/pos2/README.md) ก่อน deploy ต้อง generate client และ migrate เพื่อเพิ่มตาราง ส่วน POS3 ยังเป็นหน้าตั้งต้น ตั้ง `POS2_ORIGIN` และ `POS3_ORIGIN` ให้ตรงโดเมนหน้าบ้านเมื่อ deploy; development ใช้ `http://localhost:5174` และ `http://localhost:5175`

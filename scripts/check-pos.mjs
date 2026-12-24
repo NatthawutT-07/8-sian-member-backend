@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
-import { openShift, closeShift, salesSummary, dayRange, businessDate } from '../src/pos/shifts.js';
-import { completeSale } from '../src/pos/checkout.js';
-import { receiptTime } from '../src/pos/receipt-number.js';
+import { openShift, closeShift, salesSummary, dayRange, businessDate } from '../src/pos1/shifts.js';
+import { completeSale } from '../src/pos1/checkout.js';
+import { receiptTime } from '../src/pos1/receipt-number.js';
 import { digest } from '../src/shared/security.js';
 
 // Only an isolated schema is populated; the configured store schema is never changed.

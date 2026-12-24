@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../../src/app.js';
 import { hashPassword, digest } from '../../src/shared/security.js';
-import { businessDate } from '../../src/pos/shifts.js';
+import { businessDate } from '../../src/pos1/shifts.js';
 
 test('POS session, scan, paid sale and retry keep member visits idempotent', async () => {
   const admin = {

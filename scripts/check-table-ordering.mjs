@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { createApp } from '../src/app.js';
 import { hashPassword, digest } from '../src/shared/security.js';
-import { completeSale } from '../src/pos/checkout.js';
+import { completeSale } from '../src/pos1/checkout.js';
 import { activateTable, closeTable, submitOrder } from '../src/ordering/service.js';
 
 const url = new URL(process.env.TEST_DATABASE_URL || process.env.DATABASE_URL);

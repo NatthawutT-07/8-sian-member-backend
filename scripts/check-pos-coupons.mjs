@@ -4,9 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { digest } from '../src/shared/security.js';
-import { openShift, closeShift, salesSummary } from '../src/pos/shifts.js';
-import { reserveCoupon } from '../src/pos/coupon-discounts.js';
-import { completeSale } from '../src/pos/checkout.js';
+import { openShift, closeShift, salesSummary } from '../src/pos1/shifts.js';
+import { reserveCoupon } from '../src/pos1/coupon-discounts.js';
+import { completeSale } from '../src/pos1/checkout.js';
 const schema = `pos_test_${randomUUID().replaceAll('-', '')}`;
 const url = new URL(process.env.DATABASE_URL);
 if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))

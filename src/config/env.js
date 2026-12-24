@@ -33,6 +33,8 @@ export function readConfig(env = process.env) {
       : null,
     production,
     posOrigin: env.POS_ORIGIN || (production ? null : 'http://localhost:3001'),
+    pos2Origin: env.POS2_ORIGIN || (production ? null : 'http://localhost:5174'),
+    pos3Origin: env.POS3_ORIGIN || (production ? null : 'http://localhost:5175'),
     origin: env.FRONTEND_ORIGIN || 'http://localhost:5173',
     port: env.PORT || 3001,
     trustProxy: production ? 1 : false,

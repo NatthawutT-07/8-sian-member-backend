@@ -230,6 +230,7 @@ model PosUser {
   active Boolean @default(true)
   createdAt DateTime @default(now())
   sessions PosSession[]
+  pos2Sessions Pos2StaffSession[]
 }
 
 model PosSession {
@@ -255,4 +256,83 @@ model PosShift {
   version Int @default(0)
   sales PosSale[]
   @@index([businessDate])
+}
+
+// POS2 owns business data and sessions; staff identity is shared through PosUser.
+model Pos2CatalogItem {
+  id String @id @default(uuid())
+  name String
+  kind String
+  priceSatang Int @default(0)
+  active Boolean @default(true)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([kind, active, sortOrder])
+}
+
+model Pos2StaffSession {
+  tokenHash String @id
+  userId String
+  user PosUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
+model Pos2Bill {
+  id String @id @default(uuid())
+  receiptNumber String @unique
+  tableLabel String
+  activeTable String? @unique
+  orderToken String @unique
+  status String @default("OPEN")
+  items Json
+  totalSatang Int
+  version Int @default(0)
+  openedBy String
+  createdAt DateTime @default(now())
+  paidAt DateTime?
+  paidBy String?
+  paymentMethod String?
+  transferSatang Int @default(0)
+  receivedSatang Int?
+  changeSatang Int?
+  tickets Pos2KitchenTicket[]
+  printJobs Pos2PrintJob[]
+  @@index([status, createdAt])
+}
+
+model Pos2KitchenTicket {
+  id String @id @default(uuid())
+  queueNumber Int @unique @default(autoincrement())
+  billId String
+  bill Pos2Bill @relation(fields: [billId], references: [id], onDelete: Restrict)
+  items Json
+  note String @default("")
+  status String @default("NEW")
+  createdBy String
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  @@index([status, createdAt])
+  @@index([billId])
+}
+
+model Pos2Operation {
+  key String @id
+  requestHash String
+  result Json
+  createdAt DateTime @default(now())
+}
+
+model Pos2PrintJob {
+  id String @id @default(uuid())
+  key String @unique
+  kind String
+  billId String?
+  bill Pos2Bill? @relation(fields: [billId], references: [id], onDelete: Restrict)
+  actor String
+  status String @default("REQUESTED")
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  @@index([billId, createdAt])
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkoutInput, priceItems, requestHash, completeSale } from '../../src/pos/checkout.js';
+import { checkoutInput, priceItems, requestHash, completeSale } from '../../src/pos1/checkout.js';
 const id = 'd01fe7bf-b3c4-4a3a-a554-5e52b1c13bd5';
 const input = {
   key: 'ad6d30de-3e0e-40ac-aa58-42ec165b65de',

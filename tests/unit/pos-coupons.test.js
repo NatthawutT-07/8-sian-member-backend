@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { couponValue } from '../../src/pos/coupon-discounts.js';
-import { priceItems } from '../../src/pos/pricing.js';
-import { productInput, couponReserveInput, checkoutInput } from '../../src/pos/validation.js';
+import { couponValue } from '../../src/pos1/coupon-discounts.js';
+import { priceItems } from '../../src/pos1/pricing.js';
+import { productInput, couponReserveInput, checkoutInput } from '../../src/pos1/validation.js';
 const id = '1756358a-bb88-4153-a3df-1bd6b5809eec';
 const coupon = () => ({
   memberId: 'member-1',

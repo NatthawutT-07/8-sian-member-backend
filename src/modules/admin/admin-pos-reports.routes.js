@@ -1,7 +1,7 @@
-import { dayRange, businessDate, salesSummary } from '../../pos/shifts.js';
-import { shiftReport } from '../../pos/shift-reports.js';
-import { withCashierNames } from '../../pos/sale-receipts.js';
-import { summarizeDashboardSales } from '../../pos/sales-dashboard.js';
+import { dayRange, businessDate, salesSummary } from '../../pos1/shifts.js';
+import { shiftReport } from '../../pos1/shift-reports.js';
+import { withCashierNames } from '../../pos1/sale-receipts.js';
+import { summarizeDashboardSales } from '../../pos1/sales-dashboard.js';
 
 export function reportRange(query) {
   const from = String(query.from || businessDate()),

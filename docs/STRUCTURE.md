@@ -8,6 +8,10 @@ backend/
 │   ├── config/env.js             # อ่าน environment และตั้งค่า cookie/origin
 │   ├── db/prisma.js              # Prisma connection ของแอป
 │   ├── middleware/               # ตรวจ Origin และจัดการ error กลาง
+│   ├── pos1/                     # POS เดิม ใช้ /api/pos และ /api/admin/pos
+│   ├── pos2/                     # หน้าบ้าน pos-v2 ใช้ /api/pos2
+│   ├── pos3/                     # หน้าบ้าน pos-v3 ใช้ /api/pos3
+│   ├── ordering/                 # ระบบสั่งอาหารของ POS เดิม
 │   ├── modules/
 │   │   ├── auth/                 # สมัคร/login, session, validation, rate limit
 │   │   ├── members/              # API และรูปแบบข้อมูลสมาชิกที่ส่งกลับ
@@ -45,7 +49,7 @@ backend/
 
 ## แนวทางเพิ่มโค้ด
 
-API ที่เป็นฟีเจอร์ใหม่ให้สร้างโฟลเดอร์ใน modules ตามงาน เช่น modules/pos ส่วนการตรวจข้อมูลแยกในไฟล์ .validation.js และงานที่ใช้ร่วมหลายฟีเจอร์จึงค่อยวางใน shared ไม่เพิ่ม logic ธุรกิจลง server.js
+API ที่เป็นฟีเจอร์ใหม่ให้สร้างโฟลเดอร์ใน modules ตามงาน ส่วน POS ให้เพิ่มภายใน pos1, pos2 หรือ pos3 ตามรุ่น ห้าม import business logic ข้ามรุ่น ส่วนการตรวจข้อมูลแยกในไฟล์ .validation.js และงาน infrastructure ที่ใช้ร่วมหลายฟีเจอร์จึงค่อยวางใน shared ไม่เพิ่ม logic ธุรกิจลง server.js
 
 หาก module โตจนอ่านยาก ให้แยก service สำหรับกฎธุรกิจและ transaction ออกจาก routes ตามความจำเป็น โดยไม่ต้องสร้างชั้นว่างสำหรับทุก endpoint
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { receiptTime, nextReceiptNumber } from '../../src/pos/receipt-number.js';
+import { receiptTime, nextReceiptNumber } from '../../src/pos1/receipt-number.js';
 test('receipt uses Gregorian year and Bangkok hour/minute', async () => {
   const now = new Date('2026-10-29T03:06:00Z');
   assert.deepEqual(receiptTime(now), { businessDate: '2026-10-29', prefix: '2610291006' });

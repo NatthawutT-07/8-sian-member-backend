@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import express from 'express';
 import { mountPublicOrdering } from '../src/ordering/routes.js';
 import { closeTable, openPaidTable, activateTable } from '../src/ordering/service.js';
-import { completeSale } from '../src/pos/checkout.js';
+import { completeSale } from '../src/pos1/checkout.js';
 
 const url = new URL(process.env.DATABASE_URL);
 assert.ok(
