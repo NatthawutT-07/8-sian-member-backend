@@ -100,6 +100,25 @@ model AdminSession {
   expiresAt DateTime
   @@index([expiresAt])
 }
+model Pos2BillChange {
+  id String @id @default(uuid())
+  billId String
+  bill Pos2Bill @relation(fields: [billId], references: [id], onDelete: Restrict)
+  requestedBy String
+  requestReason String
+  status String @default("PENDING")
+  createdAt DateTime @default(now())
+  resolvedBy String?
+  resolvedAt DateTime?
+  resolutionReason String?
+  before Json?
+  after Json?
+  differenceSatang Int?
+  settlement String?
+  @@index([status, createdAt])
+  @@index([billId])
+}
+
 model AuditLog {
   id String @id @default(uuid())
   actor String
@@ -268,7 +287,28 @@ model Pos2CatalogItem {
   sortOrder Int @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  categoryId String?
+  imageData Bytes?
+  imageMime String?
+  imageVersion String?
+  category Pos2Category? @relation("Pos2CategoryItems", fields: [categoryId], references: [id], onDelete: Restrict)
+  addonCategories Pos2Category[] @relation("Pos2CategoryParent")
   @@index([kind, active, sortOrder])
+  @@index([categoryId])
+}
+
+model Pos2Category {
+  id String @id @default(uuid())
+  name String @unique
+  billingMode String
+  parentMainItemId String?
+  parentMainItem Pos2CatalogItem? @relation("Pos2CategoryParent", fields: [parentMainItemId], references: [id], onDelete: Restrict)
+  items Pos2CatalogItem[] @relation("Pos2CategoryItems")
+  active Boolean @default(true)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([active, sortOrder])
 }
 
 model Pos2StaffSession {
@@ -294,10 +334,13 @@ model Pos2Bill {
   paidAt DateTime?
   paidBy String?
   paymentMethod String?
+  paidTotalSatang Int?
   transferSatang Int @default(0)
   receivedSatang Int?
   changeSatang Int?
   tickets Pos2KitchenTicket[]
+  cancellations Pos2Cancellation[]
+  changes Pos2BillChange[]
   printJobs Pos2PrintJob[]
   @@index([status, createdAt])
 }
@@ -313,6 +356,7 @@ model Pos2KitchenTicket {
   createdBy String
   createdAt DateTime @default(now())
   completedAt DateTime?
+  cancellations Pos2Cancellation[]
   @@index([status, createdAt])
   @@index([billId])
 }
@@ -322,6 +366,31 @@ model Pos2Operation {
   requestHash String
   result Json
   createdAt DateTime @default(now())
+}
+
+model Pos2CancellationReason {
+  id String @id @default(uuid())
+  name String @unique
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+}
+
+model Pos2Cancellation {
+  id String @id @default(uuid())
+  billId String
+  ticketId String
+  bill Pos2Bill @relation(fields: [billId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  ticket Pos2KitchenTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  scope String
+  reason String
+  actor String
+  tableLabel String
+  items Json
+  before Json
+  after Json
+  createdAt DateTime @default(now())
+  @@index([billId, createdAt])
+  @@index([createdAt])
 }
 
 model Pos2PrintJob {

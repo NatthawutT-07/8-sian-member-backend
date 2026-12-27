@@ -12,6 +12,8 @@ import { createApp } from '../src/app.js';
 import { readConfig } from '../src/config/env.js';
 import { hashPassword } from '../src/shared/security.js';
 import { receiptItems, totalOf } from '../src/pos2/service.js';
+import { checkBillChanges } from './check-pos2-bill-changes.mjs';
+import { checkKitchenCancellations } from './check-pos2-cancellations.mjs';
 
 const require = createRequire(import.meta.url);
 const exec = promisify(execFile);
@@ -195,6 +197,20 @@ try {
     409,
   );
   assert.equal(await db.pos2PrintJob.count(), 1);
+  await expect(
+    await call(
+      '/hardware/prints',
+      { key: randomUUID(), kind: 'RECEIPT', billId: opened.bill.id },
+      cookie,
+    ),
+    409,
+  );
+  const entryClaim = { key: randomUUID(), kind: 'ENTRY', billId: opened.bill.id };
+  await expect(await call('/hardware/prints', entryClaim, cookie), 201);
+  assert.equal(
+    (await expect(await call('/hardware/prints', entryClaim, cookie), 200)).replayed,
+    true,
+  );
   const replay = await expect(await call('/bills', first, cookie), 201);
   assert.equal(replay.bill.id, opened.bill.id);
   assert.equal(replay.ticket.queueNumber, opened.ticket.queueNumber);
@@ -234,6 +250,69 @@ try {
   assert.ok(customer.catalog.every((i) => i.kind === 'ADDON'));
   assert.equal(customer.bill.orderToken, undefined);
   assert.equal(customer.bill.openedBy, undefined);
+  // Photo bytes are Admin-only writes; customers receive cached, versioned assets.
+  const photo = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1kAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const photoPath = `/api/admin/pos2/catalog/${addon.id}/image`;
+  const uploadPhoto = (bytes, auth = adminCookie, from = origin) =>
+    fetch(base + photoPath, {
+      method: 'PUT',
+      headers: { Origin: from, 'Content-Type': 'image/png', ...(auth ? { Cookie: auth } : {}) },
+      body: bytes,
+    });
+  await expect(await uploadPhoto(photo, ''), 401);
+  await expect(await uploadPhoto(photo, cookie), 401);
+  await expect(await uploadPhoto(photo, adminCookie, 'https://invalid.example'), 403);
+  await expect(await uploadPhoto(Buffer.from('<svg onload="alert(1)"/>')), 400);
+  await expect(await uploadPhoto(Buffer.alloc(2 * 1024 * 1024 + 1)), 413);
+  const photographed = (await expect(await uploadPhoto(photo), 200)).item;
+  assert.ok(photographed.imageUrl && photographed.imageVersion);
+  assert.equal('imageData' in photographed, false);
+  let photoReads = 0;
+  const originalImageRead = db.pos2CatalogItem.findFirst.bind(db.pos2CatalogItem);
+  db.pos2CatalogItem.findFirst = async (...args) => {
+    photoReads++;
+    return originalImageRead(...args);
+  };
+  try {
+    const image = await http(photographed.imageUrl);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.equal(image.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.match(image.headers.get('cache-control'), /immutable/);
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), photo);
+    assert.equal((await http(photographed.imageUrl)).status, 200);
+    assert.equal(photoReads, 1, 'Repeated image requests must use the bounded cache');
+  } finally {
+    db.pos2CatalogItem.findFirst = originalImageRead;
+  }
+  const photoMenu = await expect(await call(`/order/${token}`), 200);
+  assert.equal(
+    photoMenu.catalog.find((item) => item.id === addon.id).imageUrl,
+    photographed.imageUrl,
+  );
+  assert.equal(photoMenu.bill.totalSatang, opened.bill.totalSatang);
+  assert.equal(photoMenu.bill.version, opened.bill.version);
+  assert.equal(JSON.stringify(photoMenu).includes('imageData'), false);
+  const replacedPhoto = (await expect(await uploadPhoto(photo), 200)).item;
+  assert.notEqual(replacedPhoto.imageUrl, photographed.imageUrl);
+  await expect(await http(photographed.imageUrl), 404);
+  await expect(
+    await adminCall(`/pos2/catalog/${addon.id}/image`, undefined, adminCookie, 'DELETE'),
+    200,
+  );
+  await expect(await http(replacedPhoto.imageUrl), 404);
+  assert.equal(
+    (await expect(await call('/catalog', undefined, cookie), 200)).items.find(
+      (item) => item.id === addon.id,
+    ).imageUrl,
+    null,
+  );
+  console.log(
+    'PASS menu photos: Admin permissions, MIME/size/origin rejection, versioned URLs, byte-only image reads, cache reuse, replacement and removal; bill amounts unchanged.',
+  );
   await expect(
     await call(`/order/${token}/items`, {
       key: randomUUID(),
@@ -312,6 +391,20 @@ try {
   assert.equal(paid.bill.changeSatang, 8500);
   assert.equal(paid.bill.transferSatang, 0);
   assert.equal(paid.bill.activeTable, null);
+  await expect(
+    await call(
+      '/hardware/prints',
+      { key: randomUUID(), kind: 'ENTRY', billId: paid.bill.id },
+      cookie,
+    ),
+    409,
+  );
+  const receiptClaim = { key: randomUUID(), kind: 'RECEIPT', billId: paid.bill.id };
+  await expect(await call('/hardware/prints', receiptClaim, cookie), 201);
+  assert.equal(
+    (await expect(await call('/hardware/prints', receiptClaim, cookie), 200)).replayed,
+    true,
+  );
   await expect(await call(`/bills/${current.id}/pay`, pay, cookie), 200);
   await expect(await call(`/order/${token}`), 410);
   await expect(
@@ -460,6 +553,219 @@ try {
     streamAbort.abort();
     await reader.cancel().catch(() => {});
   }
+  // Category management and eligibility are enforced independently of the UI.
+  const groups = (await expect(await adminCall('/pos2/categories', undefined, adminCookie), 200))
+    .categories;
+  const includedGroup = groups.find((group) => group.billingMode === 'FREE');
+  assert.equal(includedGroup.parentMainItemId, main.id);
+  await expect(await adminCall('/pos2/categories', undefined, cookie), 401);
+  const categoryBody = {
+    name: 'QA Drinks',
+    billingMode: 'PAID',
+    parentMainItemId: null,
+    active: true,
+    sortOrder: 30,
+  };
+  const drinkGroup = (
+    await expect(await adminCall('/pos2/categories', categoryBody, adminCookie), 201)
+  ).category;
+  await expect(await adminCall('/pos2/categories', categoryBody, adminCookie), 409);
+  await expect(
+    await adminCall(
+      '/pos2/categories',
+      { ...categoryBody, name: 'Invalid parent', billingMode: 'FREE', parentMainItemId: addon.id },
+      adminCookie,
+    ),
+    400,
+  );
+  await expect(
+    await adminCall(
+      `/pos2/categories/${drinkGroup.id}`,
+      { ...categoryBody, billingMode: 'FREE', parentMainItemId: main.id },
+      adminCookie,
+      'PUT',
+    ),
+    400,
+  );
+  const drinkInput = {
+    name: 'QA Drink',
+    kind: 'ADDON',
+    priceSatang: 2500,
+    active: true,
+    sortOrder: 30,
+    categoryId: drinkGroup.id,
+  };
+  const drink = (await expect(await adminCall('/pos2/catalog', drinkInput, adminCookie), 201)).item;
+  const { categoryId: omittedCategory, ...legacyDrinkInput } = drinkInput;
+  assert.equal(
+    (
+      await expect(
+        await adminCall(`/pos2/catalog/${drink.id}`, legacyDrinkInput, adminCookie, 'PUT'),
+        200,
+      )
+    ).item.categoryId,
+    drinkGroup.id,
+  );
+  await expect(
+    await adminCall(
+      '/pos2/catalog',
+      { ...drinkInput, name: 'Invalid free charge', categoryId: includedGroup.id },
+      adminCookie,
+    ),
+    400,
+  );
+  await expect(
+    await adminCall(
+      '/pos2/catalog',
+      { ...drinkInput, name: 'Invalid paid zero', priceSatang: 0 },
+      adminCookie,
+    ),
+    400,
+  );
+  const sea = catalog.find((item) => item.kind === 'MAIN' && item.id !== main.id);
+  await expect(
+    await call(
+      '/bills',
+      {
+        key: randomUUID(),
+        tableLabel: 'CATEGORY-DENIED',
+        items: [
+          { itemId: sea.id, quantity: 1 },
+          { itemId: free.id, quantity: 1 },
+        ],
+      },
+      cookie,
+    ),
+    403,
+  );
+  const seaBill = (
+    await expect(
+      await call(
+        '/bills',
+        { key: randomUUID(), tableLabel: 'CATEGORY-SEA', items: [{ itemId: sea.id, quantity: 1 }] },
+        cookie,
+      ),
+      201,
+    )
+  ).bill;
+  const seaMenu = await expect(await call(`/order/${seaBill.orderToken}`), 200);
+  assert.equal(
+    seaMenu.catalog.some((item) => item.id === free.id),
+    false,
+  );
+  assert.equal(
+    seaMenu.catalog.some((item) => item.id === drink.id),
+    true,
+  );
+  const forged = {
+    key: randomUUID(),
+    version: seaBill.version,
+    items: [{ itemId: free.id, quantity: 2 }],
+  };
+  await expect(await call(`/order/${seaBill.orderToken}/items`, forged), 403);
+  await expect(await call(`/bills/${seaBill.id}/items`, forged, cookie), 403);
+  const seaAdded = await expect(
+    await call(
+      `/bills/${seaBill.id}/items`,
+      { ...forged, key: randomUUID(), items: [{ itemId: drink.id, quantity: 1 }] },
+      cookie,
+    ),
+    200,
+  );
+  assert.equal(seaAdded.bill.totalSatang, seaBill.totalSatang + 2500);
+  await expect(
+    await adminCall(
+      `/pos2/categories/${drinkGroup.id}`,
+      { ...categoryBody, active: false },
+      adminCookie,
+      'PUT',
+    ),
+    200,
+  );
+  assert.equal(
+    (await expect(await call(`/order/${seaBill.orderToken}`), 200)).catalog.some(
+      (item) => item.id === drink.id,
+    ),
+    false,
+  );
+  await expect(
+    await call(
+      `/bills/${seaBill.id}/items`,
+      {
+        key: randomUUID(),
+        version: seaAdded.bill.version,
+        items: [{ itemId: drink.id, quantity: 1 }],
+      },
+      cookie,
+    ),
+    409,
+  );
+  await expect(
+    await call(`/kitchen/${seaAdded.ticket.id}`, { status: 'PREPARING' }, cookie, 'PATCH'),
+    200,
+  );
+  await expect(
+    await call(`/kitchen/${seaAdded.ticket.id}`, { status: 'DONE' }, cookie, 'PATCH'),
+    200,
+  );
+  await expect(
+    await call(
+      `/bills/${seaBill.id}/pay`,
+      {
+        key: randomUUID(),
+        version: seaAdded.bill.version,
+        method: 'TRANSFER',
+        receivedSatang: seaAdded.bill.totalSatang,
+      },
+      cookie,
+    ),
+    200,
+  );
+  await expect(
+    await adminCall(`/pos2/categories/${drinkGroup.id}`, categoryBody, adminCookie, 'PUT'),
+    200,
+  );
+  const porkBill = (
+    await expect(
+      await call(
+        '/bills',
+        {
+          key: randomUUID(),
+          tableLabel: 'CATEGORY-FREE',
+          items: [
+            { itemId: main.id, quantity: 1 },
+            { itemId: free.id, quantity: 3 },
+          ],
+        },
+        cookie,
+      ),
+      201,
+    )
+  ).bill;
+  assert.equal(porkBill.totalSatang, 20900);
+  assert.equal(porkBill.items.length, 2);
+  assert.equal(receiptItems(porkBill.items).length, 1);
+  const includedTicket = await db.pos2KitchenTicket.findFirst({ where: { billId: porkBill.id } });
+  assert.equal(includedTicket.items[0].quantity, 3);
+  await expect(
+    await call(`/kitchen/${includedTicket.id}`, { status: 'PREPARING' }, cookie, 'PATCH'),
+    200,
+  );
+  await expect(
+    await call(`/kitchen/${includedTicket.id}`, { status: 'DONE' }, cookie, 'PATCH'),
+    200,
+  );
+  await expect(
+    await call(
+      `/bills/${porkBill.id}/pay`,
+      { key: randomUUID(), version: porkBill.version, method: 'TRANSFER', receivedSatang: 20900 },
+      cookie,
+    ),
+    200,
+  );
+  console.log(
+    'PASS categories: Admin CRUD, package-scoped free menu, forged-order rejection, paid-price validation, disabled categories, included kitchen quantities and unchanged charge totals.',
+  );
   await expect(await call('/logout', {}, cookie), 200);
   await expect(await call('/me', undefined, cookie), 401);
   const chefLogin = await call('/login', { username: 'pos2-chef-qa', password });
@@ -561,6 +867,30 @@ try {
     ),
     409,
   );
+  // Session revocation above intentionally invalidated the original cashier cookie.
+  const correctionLogin = await call('/login', { username: 'pos2-qa', password });
+  await expect(correctionLogin, 200);
+  await checkBillChanges({
+    db,
+    call,
+    adminCall,
+    expect,
+    cookie: correctionLogin.headers.get('set-cookie').split(';')[0],
+    adminCookie,
+    main,
+  });
+  const cancelChefLogin = await call('/login', { username: 'pos2-chef-qa', password });
+  await expect(cancelChefLogin, 200);
+  await checkKitchenCancellations({
+    db,
+    call,
+    adminCall,
+    expect,
+    cookie: correctionLogin.headers.get('set-cookie').split(';')[0],
+    chefCookie: cancelChefLogin.headers.get('set-cookie').split(';')[0],
+    adminCookie,
+    main,
+  });
   await expect(await adminCall('/logout', {}, adminCookie), 200);
   assert.equal(await db.posSale.count(), 0);
   assert.equal(await db.tableOrder.count(), 0);

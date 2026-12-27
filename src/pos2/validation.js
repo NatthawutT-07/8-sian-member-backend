@@ -14,8 +14,19 @@ export const catalogInput = z
     priceSatang: z.number().int().min(0).max(100000000),
     active: z.boolean(),
     sortOrder: z.number().int().min(0).max(10000),
+    categoryId: z.string().uuid().nullable().optional(),
   })
   .strict();
+export const categoryInput = z
+  .object({
+    name: text(60),
+    billingMode: z.enum(['FREE', 'PAID']),
+    parentMainItemId: z.string().uuid().nullable().default(null),
+    active: z.boolean(),
+    sortOrder: z.number().int().min(0).max(10000),
+  })
+  .strict()
+  .refine((data) => data.billingMode !== 'FREE' || !!data.parentMainItemId);
 const lines = z
   .array(
     z

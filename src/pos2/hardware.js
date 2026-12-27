@@ -5,11 +5,11 @@ import { fail } from './service.js';
 export const printInput = z
   .object({
     key: z.string().uuid(),
-    kind: z.enum(['BILL', 'TEST']),
+    kind: z.enum(['BILL', 'ENTRY', 'RECEIPT', 'TEST']),
     billId: z.string().uuid().optional(),
   })
   .strict()
-  .refine((data) => (data.kind === 'BILL' ? !!data.billId : !data.billId));
+  .refine((data) => (data.kind === 'TEST' ? !data.billId : !!data.billId));
 const resultInput = z.object({ status: z.enum(['SENT', 'FAILED', 'UNKNOWN']) }).strict();
 
 export function mountPos2Hardware(router, db, run) {
@@ -18,8 +18,14 @@ export function mountPos2Hardware(router, db, run) {
     run(async (req, res) => {
       const data = parseBody(printInput, req.body, res);
       if (!data) return;
-      if (data.billId && !(await db.pos2Bill.findUnique({ where: { id: data.billId } })))
-        fail(404, 'ไม่พบบิล');
+      const bill = data.billId
+        ? await db.pos2Bill.findUnique({ where: { id: data.billId } })
+        : null;
+      if (data.billId && !bill) fail(404, 'ไม่พบบิล');
+      if (data.kind === 'ENTRY' && bill.status !== 'OPEN')
+        fail(409, 'โต๊ะนี้ปิดบิลแล้ว ไม่สามารถพิมพ์ QR เดิม');
+      if (data.kind === 'RECEIPT' && bill.status !== 'PAID')
+        fail(409, 'กรุณารับชำระก่อนพิมพ์ใบเสร็จรับเงิน');
       try {
         const job = await db.pos2PrintJob.create({ data: { ...data, actor: req.pos2User.id } });
         res.status(201).json({ job, replayed: false });

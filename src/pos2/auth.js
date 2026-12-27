@@ -84,6 +84,8 @@ export async function mountPos2Auth(router, db, config) {
     if (req.pos2User.role !== 'CHEF') return next();
     const kitchen =
       (req.method === 'GET' && req.path === '/kitchen') ||
+      (req.method === 'GET' && req.path === '/kitchen/reasons') ||
+      (req.method === 'POST' && /^\/kitchen\/[a-fA-F0-9-]{36}\/cancel$/.test(req.path)) ||
       (req.method === 'PATCH' && /^\/kitchen\/[a-fA-F0-9-]{36}$/.test(req.path));
     const testPrint =
       req.method === 'POST' && req.path === '/hardware/prints' && req.body?.kind === 'TEST';

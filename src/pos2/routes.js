@@ -1,12 +1,23 @@
-import { EventEmitter } from 'node:events';
+import { billChanges } from './changes.js';
+import { mountStaffBillChanges } from './bill-changes.js';
+import { mountKitchenCancellations } from './cancellations.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { parseBody } from '../shared/http-validation.js';
 import { mountPos2Auth } from './auth.js';
 import { mountPos2Hardware } from './hardware.js';
+import { catalogFields, presentCatalogItem, mountPos2MenuImages } from './images.js';
 import { openBillInput, addItemsInput, paymentInput, ticketInput } from './validation.js';
-import { fail, openBill, addItems, payBill, totalOf, advanceTicket } from './service.js';
+import {
+  fail,
+  openBill,
+  addItems,
+  payBill,
+  totalOf,
+  advanceTicket,
+  eligibleCatalogItem,
+} from './service.js';
 
 const idInput = z.string().uuid();
 const publicBill = (bill) => ({
@@ -22,8 +33,7 @@ const publicBill = (bill) => ({
 
 export async function mountPos2(app, db, config) {
   const router = Router();
-  const changes = new EventEmitter();
-  changes.setMaxListeners(0);
+  const changes = billChanges(db);
   const run = (handler) => async (req, res, next) => {
     try {
       await handler(req, res);
@@ -36,6 +46,11 @@ export async function mountPos2(app, db, config) {
     }
   };
   router.get('/status', (_req, res) => res.json({ pos: 'pos2', status: 'ready' }));
+  router.use(
+    '/menu-images',
+    rateLimit({ windowMs: 60000, limit: 6000, standardHeaders: 'draft-8', legacyHeaders: false }),
+  );
+  mountPos2MenuImages(router, db, run);
   // Customer polling shares the restaurant Wi-Fi IP; keep it out of the staff quota.
   router.use(
     '/order',
@@ -80,6 +95,7 @@ export async function mountPos2(app, db, config) {
       const [catalog, tickets] = await Promise.all([
         db.pos2CatalogItem.findMany({
           where: { active: true, kind: 'ADDON' },
+          select: catalogFields,
           orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
         }),
         db.pos2KitchenTicket.findMany({
@@ -96,7 +112,16 @@ export async function mountPos2(app, db, config) {
           },
         }),
       ]);
-      res.json({ bill: publicBill(bill), catalog, tickets });
+      const mainItemIds = bill.items
+        .filter((item) => item.kind === 'MAIN')
+        .map((item) => item.itemId);
+      res.json({
+        bill: publicBill(bill),
+        catalog: catalog
+          .filter((item) => eligibleCatalogItem(item, mainItemIds))
+          .map(presentCatalogItem),
+        tickets,
+      });
     }),
   );
   router.post(
@@ -126,12 +151,17 @@ export async function mountPos2(app, db, config) {
     '/catalog',
     run(async (_req, res) => {
       res.json({
-        items: await db.pos2CatalogItem.findMany({
-          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        }),
+        items: (
+          await db.pos2CatalogItem.findMany({
+            select: catalogFields,
+            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+          })
+        ).map(presentCatalogItem),
       });
     }),
   );
+  mountStaffBillChanges(router, db, run, parseBody);
+  mountKitchenCancellations(router, db, run, parseBody, (id) => changes.emit(id));
   const ownerOnly = (_req, res) =>
     res.status(403).json({ message: 'จัดการเมนูผ่านหลังบ้านแอดมินเท่านั้น' });
   router.post('/catalog', ownerOnly);
@@ -158,7 +188,30 @@ export async function mountPos2(app, db, config) {
         where: { billId: bill.id },
         orderBy: { createdAt: 'desc' },
       });
-      res.json({ bill, tickets });
+      const billChanges = await db.pos2BillChange.findMany({
+        where: { billId: bill.id },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          status: true,
+          requestReason: true,
+          resolutionReason: true,
+          createdAt: true,
+          resolvedAt: true,
+          differenceSatang: true,
+          settlement: true,
+        },
+      });
+      res.json({
+        bill: {
+          ...bill,
+          adjustments: billChanges.filter(
+            (change) => change.status === 'RESOLVED' && change.settlement !== 'NONE',
+          ),
+        },
+        tickets,
+        changes: billChanges,
+      });
     }),
   );
   router.post(
@@ -189,10 +242,10 @@ export async function mountPos2(app, db, config) {
     '/kitchen',
     run(async (_req, res) => {
       const tickets = await db.pos2KitchenTicket.findMany({
-        where: { status: { not: 'DONE' } },
+        where: { status: { in: ['NEW', 'PREPARING'] }, bill: { status: 'OPEN' } },
         orderBy: { queueNumber: 'asc' },
         take: 100,
-        include: { bill: { select: { tableLabel: true } } },
+        include: { bill: { select: { tableLabel: true, version: true } } },
       });
       res.json({ tickets });
     }),

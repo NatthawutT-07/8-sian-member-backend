@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { digest, sessionToken } from '../shared/security.js';
+import { catalogFields } from './catalog.js';
 
 export function fail(status, message) {
   const error = new Error(message);
@@ -7,11 +8,31 @@ export function fail(status, message) {
   throw error;
 }
 
-export function priceLines(requested, catalog) {
+export function eligibleCatalogItem(item, mainItemIds = []) {
+  if (!item.active) return false;
+  if (item.kind !== 'ADDON') return true;
+  if (!item.category) return !('categoryId' in item) && item.priceSatang > 0;
+  return (
+    item.category.active &&
+    (!item.category.parentMainItemId || mainItemIds.includes(item.category.parentMainItemId))
+  );
+}
+
+export function priceLines(requested, catalog, mainItemIds = []) {
   return requested.map(({ itemId, quantity }) => {
     const item = catalog.find((entry) => entry.id === itemId && entry.active);
-    if (!item) fail(409, 'เมนูถูกปิดหรือเปลี่ยนแปลง กรุณาโหลดเมนูใหม่');
-    return { itemId, name: item.name, kind: item.kind, priceSatang: item.priceSatang, quantity };
+    if (item?.category?.parentMainItemId && !mainItemIds.includes(item.category.parentMainItemId))
+      fail(403, 'เมนูนี้ใช้ได้เฉพาะโต๊ะที่เลือกแพ็กเกจของหมวดนี้');
+    if (!item || !eligibleCatalogItem(item, mainItemIds))
+      fail(409, 'เมนูหรือหมวดถูกปิด กรุณาโหลดเมนูใหม่');
+    return {
+      itemId,
+      name: item.name,
+      kind: item.kind,
+      priceSatang: item.category?.billingMode === 'FREE' ? 0 : item.priceSatang,
+      quantity,
+      ...(item.category ? { categoryId: item.category.id, categoryName: item.category.name } : {}),
+    };
   });
 }
 
@@ -21,9 +42,9 @@ export function totalOf(items) {
   return total;
 }
 
-// Receipts list every ordered item; guest count is derived separately from MAIN.
+// Free add-ons remain in order/kitchen history but are omitted from payable receipts.
 export function receiptItems(items) {
-  return items;
+  return items.filter((item) => item.kind !== 'ADDON' || item.priceSatang > 0);
 }
 
 export function calculatePayment(totalSatang, input) {
@@ -100,8 +121,13 @@ export async function openBill(db, actor, input) {
   return performOperation(db, actor, 'OPEN', input, async (tx) => {
     const catalog = await tx.pos2CatalogItem.findMany({
       where: { id: { in: input.items.map((i) => i.itemId) } },
+      select: catalogFields,
     });
-    const items = priceLines(input.items, catalog);
+    const items = priceLines(
+      input.items,
+      catalog,
+      catalog.filter((item) => item.kind === 'MAIN').map((item) => item.id),
+    );
     if (!items.some((item) => item.kind === 'MAIN'))
       fail(400, 'กรุณาเลือกแพ็กเกจหลักอย่างน้อย 1 คน');
     const id = randomUUID();
@@ -125,7 +151,7 @@ export async function openBill(db, actor, input) {
 async function editableBill(tx, id, version) {
   const bill = await tx.pos2Bill.findUnique({ where: { id } });
   if (!bill) fail(404, 'ไม่พบบิลนี้');
-  if (bill.status !== 'OPEN') fail(409, 'บิลนี้ชำระเงินแล้ว ไม่สามารถเพิ่มรายการได้');
+  if (bill.status !== 'OPEN') fail(409, 'บิลนี้ปิดหรือยกเลิกแล้ว ไม่สามารถแก้ไขได้');
   if (bill.version !== version) fail(409, 'บิลมีการเปลี่ยนแปลง กรุณาโหลดข้อมูลอีกครั้ง');
   return bill;
 }
@@ -135,13 +161,18 @@ export async function addItems(db, actor, id, input, customer = false) {
     const previous = await editableBill(tx, id, input.version);
     const catalog = await tx.pos2CatalogItem.findMany({
       where: { id: { in: input.items.map((i) => i.itemId) } },
+      select: catalogFields,
     });
-    const added = priceLines(input.items, catalog);
+    const mainItemIds = [
+      ...previous.items.filter((item) => item.kind === 'MAIN').map((item) => item.itemId),
+      ...(!customer ? catalog.filter((item) => item.kind === 'MAIN').map((item) => item.id) : []),
+    ];
+    const added = priceLines(input.items, catalog, mainItemIds);
     if (customer && added.some((item) => item.kind !== 'ADDON')) {
       fail(403, 'ลูกค้าสั่งเพิ่มได้เฉพาะเมนูรอง กรุณาติดต่อเคาน์เตอร์เพื่อเปลี่ยนแพ็กเกจ');
     }
     const pendingTickets = await tx.pos2KitchenTicket.findMany({
-      where: { billId: id, status: { not: 'DONE' } },
+      where: { billId: id, status: { in: ['NEW', 'PREPARING'] } },
     });
     const pendingItems = pendingTickets.flatMap((ticket) =>
       ticket.items.filter((item) => item.billingPending),
@@ -166,7 +197,13 @@ export async function addItems(db, actor, id, input, customer = false) {
 export async function payBill(db, actor, id, input) {
   return performOperation(db, actor, `PAY:${id}`, input, async (tx) => {
     const previous = await editableBill(tx, id, input.version);
-    if (await tx.pos2KitchenTicket.count({ where: { billId: id, status: { not: 'DONE' } } })) {
+    if (await tx.pos2BillChange.findFirst({ where: { billId: id, status: 'PENDING' } }))
+      fail(409, 'รอแอดมินแก้ไขบิลก่อนรับชำระ');
+    if (
+      await tx.pos2KitchenTicket.count({
+        where: { billId: id, status: { in: ['NEW', 'PREPARING'] } },
+      })
+    ) {
       fail(409, 'ยังมีรายการค้างในครัว กรุณาตรวจสอบก่อนปิดบิล');
     }
     const payment = calculatePayment(previous.totalSatang, input);
@@ -177,6 +214,7 @@ export async function payBill(db, actor, id, input) {
         activeTable: null,
         paidAt: new Date(),
         paidBy: actor,
+        paidTotalSatang: previous.totalSatang,
         ...payment,
         version: { increment: 1 },
       },

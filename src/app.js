@@ -37,7 +37,7 @@ export async function createApp({ db, config }) {
       limit: config.apiRateLimit ?? 90,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      skip: (req) => /^\/(ordering\/|ordering-images\/|pos2\/order\/)/.test(req.path),
+      skip: (req) => /^\/(ordering\/|ordering-images\/|pos2\/(?:order|menu-images)\/)/.test(req.path),
     }),
   );
   // Account responses must never be reused for another visitor by a browser or CDN.

@@ -1,4 +1,10 @@
-# อัปเดต POS V2 0.1.6 บน backend เดิม
+# อัปเดต POS V2 0.1.11 บน backend เดิม
+
+รุ่น 0.1.11 เพิ่มปุ่มตัวเลขรับชำระในแถบบิล และการยกเลิกจากครัวพร้อมเหตุผล/ประวัติหลังบ้าน ต้องรัน migration `202612260004_pos2_kitchen_cancellations` และ deploy frontend คู่กัน แอป Android ต้องติดตั้ง 0.1.11 เพื่อเรียก API ยกเลิกใหม่ได้
+
+รุ่นนี้เพิ่มคำขอแก้ไขจำนวนคนโดย Admin เท่านั้น รองรับบิลเปิดและบิลชำระแล้ว ต้องรัน migrations `202612260002_pos2_bill_changes` และ `202612260003_pos2_original_payment_total` แล้ว deploy frontend คู่กัน บัญชี POS ส่งคำขอได้ แต่ไม่มีสิทธิ์ยืนยันแก้ไขบิล
+
+บิลที่ชำระแล้วคงยอดรับเงินครั้งแรกใน `paidTotalSatang` และ payment fields เดิม ส่วนเงินคืน/รับเพิ่มเก็บเป็นรายการ signed `differenceSatang` พร้อมช่องทางใน `Pos2BillChange` การสรุปเงินสด/เงินโอนของ POS2 ต้องรวมส่วนต่างตามวันที่ดำเนินการด้วย ไม่ใช้ยอดรับครั้งแรกเป็นยอดสุทธิหลังแก้ไข
 
 POS2 ใช้ server และ DATABASE_URL เดิม บัญชีพนักงานอ่านจาก PosUser เดิม ส่วนบิล เมนู คิวครัว และ session แยกในตาราง Pos2* ไม่ต้องสร้าง database หรือบัญชีพนักงานซ้ำ
 
@@ -81,6 +87,12 @@ npm run migrate ใช้ prisma migrate deploy และรันเฉพา�
 | 202612230003_pos2_pos_user_sessions | session POS2 ผูก PosUser; ยกเลิกเฉพาะ session V2 แบบเก่า |
 | 202612240001_pos2_mixed_payment | ยอดโอนสำหรับเงินสดและเงินโอน |
 | 202612240002_pos2_kitchen_queue | เลขคิวถาวรและเติมเลขให้คิวเก่า |
+| 202612250001_pos2_addon_categories | หมวด Add-on ฟรี/เสียเงินและแพ็กเกจที่สั่งได้ |
+| 202612250002_pos2_print_documents | แยกประเภทงานพิมพ์ ENTRY/RECEIPT และคงงานพิมพ์เดิม |
+| 202612260001_pos2_menu_images | Add menu photo storage and versioned image URLs |
+| 202612260002_pos2_bill_changes | คำขอแก้ไขบิลและประวัติการแก้ไขโดย Admin |
+| 202612260003_pos2_original_payment_total | เก็บยอดรับชำระครั้งแรกของบิล |
+| 202612260004_pos2_kitchen_cancellations | ยกเลิกบิล/คิว/รายการจากครัว พร้อมเหตุผลลัดและประวัติ |
 
 migration เหล่านี้รักษาบิลและยอดเงินเดิม เลขคิวเรียงต่อเนื่อง ไม่เริ่มใหม่รายวัน และอาจมีเลขเว้นจาก transaction ที่ไม่สำเร็จได้
 
@@ -124,7 +136,7 @@ VITE_POS2_PUBLIC_URL=https://8sianracha.com
 
 Build: npm ci && npm run build, output: dist, คง SPA fallback สำหรับ /pos-v2/* ให้เปิด index.html ได้ หาก Cloudflare Pages ผูก main ไว้ การ push จะเริ่ม deploy ตามการตั้งค่าบนบริการนั้น
 
-ติดตั้ง APK POS V2 0.1.6 ทับรุ่น V2 เดิมด้วย signing key เดิม บัญชี PosUser role USER ใช้เคาน์เตอร์; CHEF ใช้ครัว; จัดการราคาใช้ Admin บนเว็บ /pos-v2/manage
+ติดตั้ง APK POS V2 0.1.9 ทับรุ่น V2 เดิมด้วย signing key เดิม บัญชี PosUser role USER ใช้เคาน์เตอร์; CHEF ใช้ครัว; จัดการราคาใช้ Admin บนเว็บ /pos-v2/manage
 
 ## ทดสอบหลังอัปเดต
 
@@ -156,3 +168,32 @@ npm.cmd run dev:frontend
 ## การตรวจในโครงการ
 
 npm test และ npm run test:pos2 จาก backend; test:pos2 สร้างและลบ schema ทดสอบของตัวเอง ไม่ reset ฐานข้อมูลร้าน แต่ต้องมีสิทธิ์ CREATE SCHEMA จึงควรรันใน development/test environment
+
+## รูปเมนู POS2
+
+ต้องรัน migration `202612260001_pos2_menu_images` และ generate Prisma client รูปเก็บใน PostgreSQL เดิม ไม่ต้องสร้าง uploads directory หรือบริการเก็บไฟล์เพิ่ม การสำรองฐานข้อมูลเดิมจะรวมรูปด้วย
+
+```bash
+npm ci && npm run generate && npm run migrate &&
+pm2 restart 8sian-backend --update-env
+```
+
+เพิ่ม location นี้ภายใน server ของ API ในไฟล์ Nginx เดิม (เก็บ SSL และ location อื่นไว้) เพื่อให้ช่องอัปโหลดรูปผ่านข้อจำกัด body เดิม 16 KB ได้:
+
+```nginx
+location ~ "^/api/admin/pos2/catalog/[a-f0-9-]+/image$" {
+    client_max_body_size 2m;
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Deploy frontend ที่มีช่องอัปโหลดด้วย API รูปเป็น public /api/pos2/menu-images/:id/:version รองรับ API/web คนละโดเมนตาม CORS เดิม มีแคชจำกัดหน่วยความจำและ URL เวอร์ชันใหม่ทุกครั้งที่เปลี่ยนรูป ส่วนการอัปโหลด/ลบผ่าน Admin session เท่านั้น เมนูและบิลอ่านเฉพาะ metadata ไม่ดึง binary รูปทั้งก้อน และไม่เอารูปอาหารไปพิมพ์ใบเสร็จ

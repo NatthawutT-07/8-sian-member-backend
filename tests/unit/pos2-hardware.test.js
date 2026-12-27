@@ -7,6 +7,8 @@ test('POS2 print claims require a bill for receipts and reject raw device bytes'
   const key = randomUUID(),
     billId = randomUUID();
   assert.equal(printInput.safeParse({ key, kind: 'BILL', billId }).success, true);
+  assert.equal(printInput.safeParse({ key, kind: 'ENTRY', billId }).success, true);
+  assert.equal(printInput.safeParse({ key, kind: 'RECEIPT', billId }).success, true);
   assert.equal(printInput.safeParse({ key, kind: 'TEST' }).success, true);
   for (const body of [
     { key, kind: 'BILL' },

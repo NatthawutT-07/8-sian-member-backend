@@ -12,6 +12,36 @@ const addon = {
   priceSatang: 5900,
   active: true,
 };
+test('free add-ons require the matching package, retain kitchen lines and disappear from receipts', () => {
+  const free = {
+    ...addon,
+    priceSatang: 0,
+    categoryId: randomUUID(),
+    category: {
+      id: randomUUID(),
+      name: 'Included',
+      active: true,
+      billingMode: 'FREE',
+      parentMainItemId: main.id,
+    },
+  };
+  assert.throws(() => priceLines([{ itemId: free.id, quantity: 2 }], [free], []), { status: 403 });
+  const order = priceLines([{ itemId: free.id, quantity: 2 }], [free], [main.id]);
+  assert.equal(order[0].priceSatang, 0);
+  assert.equal(order[0].categoryName, 'Included');
+  assert.equal(order[0].quantity, 2);
+  assert.deepEqual(receiptItems(order), []);
+  assert.equal(receiptItems([{ kind: 'MAIN', priceSatang: 0, quantity: 1 }]).length, 1);
+  assert.throws(
+    () =>
+      priceLines(
+        [{ itemId: free.id, quantity: 1 }],
+        [{ ...free, category: { ...free.category, active: false } }],
+        [main.id],
+      ),
+    { status: 409 },
+  );
+});
 test('POS2 snapshots server prices and includes every ordered item in the receipt total', () => {
   const lines = priceLines(
     [

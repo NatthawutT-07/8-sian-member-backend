@@ -1,4 +1,5 @@
-import express from 'express';
+import { imageBody, imageMime as sharedImageMime } from '../shared/menu-image.js';
+export { imageBody };
 import { randomUUID } from 'node:crypto';
 import { orderingError } from './service.js';
 import { invalidateOrderingMenu } from './menu-cache.js';
@@ -17,38 +18,8 @@ export const presentMenuItem = (item) => ({
   ...item,
   imageUrl: item.imageVersion ? `/api/ordering-images/${item.id}/${item.imageVersion}` : null,
 });
-export const imageBody = express.raw({
-  type: ['image/jpeg', 'image/png', 'image/webp'],
-  limit: '2mb',
-});
-
-export function imageMime(bytes) {
-  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 2 * 1024 * 1024)
-    throw orderingError('กรุณาเลือกรูป JPG, PNG หรือ WebP ขนาดไม่เกิน 2 MB', 400);
-  if (
-    bytes.length > 12 &&
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff &&
-    bytes[bytes.length - 2] === 0xff &&
-    bytes[bytes.length - 1] === 0xd9
-  )
-    return 'image/jpeg';
-  if (
-    bytes.length > 32 &&
-    bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-    bytes.subarray(-8, -4).toString() === 'IEND'
-  )
-    return 'image/png';
-  if (
-    bytes.length > 20 &&
-    bytes.toString('ascii', 0, 4) === 'RIFF' &&
-    bytes.toString('ascii', 8, 12) === 'WEBP' &&
-    bytes.readUInt32LE(4) + 8 === bytes.length
-  )
-    return 'image/webp';
-  throw orderingError('ไฟล์ไม่ใช่รูป JPG, PNG หรือ WebP ที่รองรับ', 400);
-}
+export const imageMime = (bytes) =>
+  sharedImageMime(bytes, (message) => orderingError(message, 400));
 
 export function mountMenuImages(app, db, handler) {
   app.get(
