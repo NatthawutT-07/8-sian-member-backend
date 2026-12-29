@@ -1,7 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { priceLines, totalOf, receiptItems, calculatePayment } from '../../src/pos2/service.js';
+import {
+  priceLines,
+  totalOf,
+  receiptItems,
+  calculatePayment,
+  addItems,
+} from '../../src/pos2/service.js';
+
+test('customer rounds limit each menu item to 10 while allowing a larger combined total', async () => {
+  const dbReached = new Error('database reached');
+  const db = {
+    pos2Operation: {
+      findUnique: async () => {
+        throw dbReached;
+      },
+    },
+  };
+  const input = {
+    key: randomUUID(),
+    version: 0,
+    items: [
+      { itemId: randomUUID(), quantity: 11 },
+      { itemId: randomUUID(), quantity: 10 },
+    ],
+  };
+  await assert.rejects(addItems(db, 'customer', randomUUID(), input, true), { status: 400 });
+  input.items[0].quantity = 10;
+  await assert.rejects(
+    addItems(db, 'customer', randomUUID(), input, true),
+    (error) => error === dbReached,
+  );
+  input.items[0].quantity = 11;
+  await assert.rejects(
+    addItems(db, 'staff', randomUUID(), input, false),
+    (error) => error === dbReached,
+  );
+});
 import { openBillInput, addItemsInput, paymentInput } from '../../src/pos2/validation.js';
 
 const main = { id: randomUUID(), name: 'หมูกระทะ', kind: 'MAIN', priceSatang: 19900, active: true };

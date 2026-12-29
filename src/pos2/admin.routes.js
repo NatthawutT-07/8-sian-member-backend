@@ -1,3 +1,4 @@
+import { mountReports } from './reports.js';
 import { catalogInput, categoryInput } from './validation.js';
 import { parseBody } from '../shared/http-validation.js';
 import { fail } from './service.js';
@@ -23,6 +24,7 @@ export function mountPos2Admin(app, db) {
   };
   mountAdminBillChanges(app, db, run, parseBody, (id) => billChanges(db).emit(id));
   mountAdminCancellations(app, db, run, parseBody);
+  mountReports(app, db, run);
   const categories = () =>
     db.pos2Category.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
   mountPos2AdminImages(app, db, run);

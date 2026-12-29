@@ -1,3 +1,4 @@
+import { requireShift } from './reports.js';
 import { z } from 'zod';
 import { fail, performOperation, totalOf } from './service.js';
 
@@ -62,6 +63,7 @@ export async function resolveBillChange(db, actor, id, input) {
       fail(400, 'กรุณายืนยันวิธีคืนเงินหรือรับเงินเพิ่มจริง');
     if ((bill.status !== 'PAID' || differenceSatang === 0) && input.settlement !== 'NONE')
       fail(400, 'บิลนี้ไม่ต้องรับหรือคืนเงิน');
+    const shift = bill.status === 'PAID' && differenceSatang !== 0 ? await requireShift(tx) : null;
     // Historical payment fields stay intact. Each signed settlement is recorded separately.
     const updated = await tx.pos2Bill.update({
       where: { id: bill.id },
@@ -73,6 +75,7 @@ export async function resolveBillChange(db, actor, id, input) {
       where: { id },
       data: {
         status: 'RESOLVED',
+        shiftId: shift?.id ?? null,
         resolvedBy: actor,
         resolvedAt: new Date(),
         resolutionReason: input.reason,

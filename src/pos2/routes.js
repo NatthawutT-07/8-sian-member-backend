@@ -1,3 +1,4 @@
+import { mountShifts } from './reports.js';
 import { billChanges } from './changes.js';
 import { mountStaffBillChanges } from './bill-changes.js';
 import { mountKitchenCancellations } from './cancellations.js';
@@ -38,7 +39,15 @@ export async function mountPos2(app, db, config) {
     try {
       await handler(req, res);
     } catch (error) {
-      if (error.status) return res.status(error.status).json({ message: error.message });
+      if (error.status) {
+        if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
+        return res
+          .status(error.status)
+          .json({
+            message: error.message,
+            ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}),
+          });
+      }
       if (['P2002', 'P2025', 'P2034'].includes(error.code)) {
         return res.status(409).json({ message: 'ข้อมูลมีการเปลี่ยนแปลง กรุณาโหลดใหม่' });
       }
@@ -68,10 +77,28 @@ export async function mountPos2(app, db, config) {
     if (!bill || bill.status !== 'OPEN') fail(410, 'โต๊ะนี้ปิดบิลแล้วหรือรหัสไม่ถูกต้อง');
     return bill;
   };
+  router.use(
+    '/order/:token',
+    rateLimit({
+      windowMs: 60000,
+      limit: 300,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      skip: (req) => req.method !== 'GET',
+      keyGenerator: (req) =>
+        /^[a-f0-9]{64}$/.test(req.params.token) ? req.params.token : 'invalid-pos2-token',
+      message: { message: 'เรียกดูข้อมูลบ่อยเกินไป กรุณารอสักครู่', retryAfter: 60 },
+    }),
+  );
   router.get(
     '/order/:token/events',
     run(async (req, res) => {
       const bill = await findPublicBill(req.params.token);
+      if (changes.listenerCount(bill.id) >= 40)
+        throw Object.assign(
+          new Error('มีหน้าสั่งอาหารเปิดอยู่มากเกินไป กรุณาปิดหน้าที่ซ้ำแล้วลองใหม่'),
+          { status: 429, retryAfter: 30 },
+        );
       res.set({
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache, no-transform',
@@ -147,6 +174,7 @@ export async function mountPos2(app, db, config) {
 
   await mountPos2Auth(router, db, config);
   mountPos2Hardware(router, db, run);
+  mountShifts(router, db, run, parseBody);
   router.get(
     '/catalog',
     run(async (_req, res) => {

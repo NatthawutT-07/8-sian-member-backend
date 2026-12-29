@@ -101,6 +101,8 @@ model AdminSession {
   @@index([expiresAt])
 }
 model Pos2BillChange {
+  shiftId String?
+  shift Pos2Shift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
   id String @id @default(uuid())
   billId String
   bill Pos2Bill @relation(fields: [billId], references: [id], onDelete: Restrict)
@@ -320,6 +322,10 @@ model Pos2StaffSession {
 }
 
 model Pos2Bill {
+  shiftId String?
+  shift Pos2Shift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  @@index([paidAt])
+  @@index([shiftId])
   id String @id @default(uuid())
   receiptNumber String @unique
   tableLabel String
@@ -404,4 +410,23 @@ model Pos2PrintJob {
   createdAt DateTime @default(now())
   completedAt DateTime?
   @@index([billId, createdAt])
+}
+
+model Pos2Shift {
+ id String @id @default(uuid())
+ activeSlot String? @unique
+ openedAt DateTime @default(now())
+ openedBy String
+ closedAt DateTime?
+ closedBy String?
+ openingCashSatang Int
+ expectedCashSatang Int?
+ countedCashSatang Int?
+ cashDifferenceSatang Int?
+ note String @default("")
+ summary Json?
+ version Int @default(0)
+ bills Pos2Bill[]
+ changes Pos2BillChange[]
+ @@index([openedAt])
 }

@@ -108,6 +108,10 @@ try {
   assert.equal(signedIn.user.passwordHash, undefined);
   const cookie = login.headers.get('set-cookie').split(';')[0];
   assert.match(cookie, /^pos2_session=/);
+  const shiftInput = { key: randomUUID(), openingCashSatang: 100000 };
+  const openedShift = await expect(await call('/shift/open', shiftInput, cookie), 200);
+  assert.ok(openedShift.shift.id);
+  assert.equal((await expect(await call('/shift/open', shiftInput, cookie), 200)).shift.id, openedShift.shift.id);
   await expect(await call('/me', undefined, cookie.replace('pos2_session=', 'pos_session=')), 401);
   await expect(await call('/login', { username: 'pos2-owner-qa', password }), 401);
   const ownerLogin = await adminCall('/login', { username: 'pos2-owner-qa', password });
@@ -513,6 +517,9 @@ try {
       note: '',
     };
     const waiting = await expect(await call(`/order/${qrBill.orderToken}/items`, requested), 200);
+    const throttled = await call(`/order/${qrBill.orderToken}/items`, { ...requested, key: randomUUID(), version: waiting.bill.version });
+    await expect(throttled, 429);
+    assert.ok(Number(throttled.headers.get('Retry-After')) > 0);
     assert.equal(waiting.bill.totalSatang, 20900);
     assert.equal(waiting.bill.items.length, 1);
     await expect(await call(`/order/${qrBill.orderToken}/items`, requested), 200);

@@ -1,4 +1,6 @@
+import { requireShift } from './reports.js';
 import { randomUUID } from 'node:crypto';
+import { checkCustomerOrderThrottle } from './order-throttle.js';
 import { digest, sessionToken } from '../shared/security.js';
 import { catalogFields } from './catalog.js';
 
@@ -119,6 +121,7 @@ async function makeTicket(tx, billId, items, note, actor, pending = false) {
 
 export async function openBill(db, actor, input) {
   return performOperation(db, actor, 'OPEN', input, async (tx) => {
+    await requireShift(tx);
     const catalog = await tx.pos2CatalogItem.findMany({
       where: { id: { in: input.items.map((i) => i.itemId) } },
       select: catalogFields,
@@ -157,8 +160,24 @@ async function editableBill(tx, id, version) {
 }
 
 export async function addItems(db, actor, id, input, customer = false) {
+  if (customer && input.items.some((item) => item.quantity > 10))
+    fail(400, 'จำนวนอาหารไม่ถูกต้อง กรุณาปรับรายการแล้วลองใหม่');
   return performOperation(db, actor, `ADD:${id}`, input, async (tx) => {
     const previous = await editableBill(tx, id, input.version);
+    if (customer) {
+      const now = new Date();
+      const recent = await tx.pos2KitchenTicket.findMany({
+        where: {
+          billId: id,
+          createdBy: `customer:${id}`,
+          createdAt: { gte: new Date(now.getTime() - 60000) },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 12,
+        select: { createdAt: true },
+      });
+      checkCustomerOrderThrottle(recent, now);
+    }
     const catalog = await tx.pos2CatalogItem.findMany({
       where: { id: { in: input.items.map((i) => i.itemId) } },
       select: catalogFields,
@@ -196,6 +215,7 @@ export async function addItems(db, actor, id, input, customer = false) {
 
 export async function payBill(db, actor, id, input) {
   return performOperation(db, actor, `PAY:${id}`, input, async (tx) => {
+    const shift = await requireShift(tx);
     const previous = await editableBill(tx, id, input.version);
     if (await tx.pos2BillChange.findFirst({ where: { billId: id, status: 'PENDING' } }))
       fail(409, 'รอแอดมินแก้ไขบิลก่อนรับชำระ');
@@ -211,6 +231,7 @@ export async function payBill(db, actor, id, input) {
       where: { id },
       data: {
         status: 'PAID',
+        shiftId: shift.id,
         activeTable: null,
         paidAt: new Date(),
         paidBy: actor,
