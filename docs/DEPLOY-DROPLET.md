@@ -283,7 +283,7 @@ server {
     client_max_body_size 16k;
 
     # รูปเมนู: เพิ่มขนาดเฉพาะ endpoint อัปโหลดรูป (backend ตรวจสิทธิ์แอดมินและชนิดรูป)
-    location ~ ^/api/admin/ordering-menu/[a-f0-9-]+/image$ {
+    location ~ ^/api/admin/(ordering-menu|pos2/catalog)/[a-f0-9-]+/image$ {
         client_max_body_size 2m;
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;

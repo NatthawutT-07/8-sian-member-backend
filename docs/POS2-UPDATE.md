@@ -190,10 +190,16 @@ npm ci && npm run generate && npm run migrate &&
 pm2 restart 8sian-backend --update-env
 ```
 
-เพิ่ม location นี้ภายใน server ของ API ในไฟล์ Nginx เดิม (เก็บ SSL และ location อื่นไว้) เพื่อให้ช่องอัปโหลดรูปผ่านข้อจำกัด body เดิม 16 KB ได้:
+ถ้าใช้ไฟล์ตามคู่มือ Droplet และมีบล็อกอัปโหลดรูป ordering-menu เดิม ให้รันจากโฟลเดอร์ backend บนเครื่อง API เพื่อสำรองไฟล์ แก้ location ตรวจ `nginx -t` และ reload เมื่อผ่าน
+
+```bash
+sudo node scripts/enable-pos2-images.mjs /etc/nginx/sites-available/8sian-backend
+```
+
+กรณีแก้ด้วยมือ ใน server HTTPS ของ API ให้เปลี่ยนบรรทัด `location` ของรูป ordering-menu เดิมให้ตรงกับตัวอย่างนี้ ถ้ายังไม่มีให้เพิ่มทั้งบล็อก เก็บ SSL และขีดจำกัด 16 KB ของเส้นทางทั่วไปไว้ หากมี location แยกสำหรับรูป POS2 ที่รองรับ 2 MB อยู่แล้ว ให้ใช้ของเดิมได้
 
 ```nginx
-location ~ "^/api/admin/pos2/catalog/[a-f0-9-]+/image$" {
+location ~ ^/api/admin/(ordering-menu|pos2/catalog)/[a-f0-9-]+/image$ {
     client_max_body_size 2m;
     proxy_pass http://127.0.0.1:3001;
     proxy_http_version 1.1;
