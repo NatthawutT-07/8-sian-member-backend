@@ -1,5 +1,11 @@
+import { pos2AvailabilityError } from '../pos2/availability.js';
+
 export function errorHandler(err, req, res, next) {
   console.error('Request failed:', err.code || err.name);
+  if (/^\/api\/(?:admin\/)?pos2(?:\/|\?|$)/.test(req.originalUrl || '')) {
+    const unavailable = pos2AvailabilityError(err);
+    if (unavailable) return res.status(503).json(unavailable);
+  }
   const admin = req.originalUrl?.startsWith('/api/admin/');
   const status =
     err.code === 'P2002'

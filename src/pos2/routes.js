@@ -1,4 +1,5 @@
 import { mountShifts } from './reports.js';
+import { checkPos2Readiness, pos2AvailabilityError } from './availability.js';
 import { billChanges } from './changes.js';
 import { mountStaffBillChanges } from './bill-changes.js';
 import { mountKitchenCancellations } from './cancellations.js';
@@ -55,6 +56,22 @@ export async function mountPos2(app, db, config) {
     }
   };
   router.get('/status', (_req, res) => res.json({ pos: 'pos2', status: 'ready' }));
+  router.get('/health', async (_req, res) => {
+    try {
+      await checkPos2Readiness(db);
+      res.json({ pos: 'pos2', status: 'ready' });
+    } catch (error) {
+      console.error('POS2 readiness failed:', error.code || error.name);
+      res.status(503).json({
+        pos: 'pos2',
+        status: 'unavailable',
+        ...(pos2AvailabilityError(error) || {
+          code: 'POS2_UNAVAILABLE',
+          message: 'ระบบ POS V2 ยังไม่พร้อมใช้งาน กรุณาแจ้งผู้ดูแลระบบ',
+        }),
+      });
+    }
+  });
   router.use(
     '/menu-images',
     rateLimit({ windowMs: 60000, limit: 6000, standardHeaders: 'draft-8', legacyHeaders: false }),

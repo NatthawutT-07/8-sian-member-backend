@@ -6,6 +6,8 @@
 
 การ push repository ไม่ได้อัปเดต backend บน Droplet หรือรัน migration ให้อัตโนมัติ ให้ทำขั้นตอนด้านล่าง โดยเก็บ `.env` และฐานข้อมูลเดิมไว้
 
+อัปเดตการตรวจความพร้อม: `/api/pos2/health` ตรวจตารางและคอลัมน์สำหรับกะ/บิล/การยกเลิกจริง โดยไม่อ่านข้อมูลบิล หาก schema ยังไม่ครบจะตอบ HTTP 503 และ `POS2_SCHEMA_NOT_READY` หากเชื่อมต่อฐานข้อมูลไม่ได้จะตอบ `POS2_DATABASE_UNAVAILABLE` เส้นทางพนักงานและแอดมิน POS2 แสดงข้อความให้แจ้งผู้ดูแลแทนข้อผิดพลาด 500 แบบทั่วไป ไม่มี migration ใหม่สำหรับการปรับปรุงนี้ แต่ต้องรัน migration เดิมที่ยังขาดให้ครบ
+
 รุ่น 0.1.11 เพิ่มปุ่มตัวเลขรับชำระในแถบบิล และการยกเลิกจากครัวพร้อมเหตุผล/ประวัติหลังบ้าน ต้องรัน migration `202612260004_pos2_kitchen_cancellations` และ deploy frontend คู่กัน แอป Android ต้องติดตั้ง 0.1.11 เพื่อเรียก API ยกเลิกใหม่ได้
 
 รุ่นนี้เพิ่มคำขอแก้ไขจำนวนคนโดย Admin เท่านั้น รองรับบิลเปิดและบิลชำระแล้ว ต้องรัน migrations `202612260002_pos2_bill_changes` และ `202612260003_pos2_original_payment_total` แล้ว deploy frontend คู่กัน บัญชี POS ส่งคำขอได้ แต่ไม่มีสิทธิ์ยืนยันแก้ไขบิล
@@ -77,10 +79,12 @@ pm2 status
 curl --fail-with-body http://127.0.0.1:3001/api/health
 curl --fail-with-body https://api.8sianracha.com/api/health
 curl --fail-with-body https://api.8sianracha.com/api/pos2/status
+curl --fail-with-body http://127.0.0.1:3001/api/pos2/health
+curl --fail-with-body https://api.8sianracha.com/api/pos2/health
 pm2 logs 8sian-backend --lines 50 --nostream
 ```
 
-health ควรได้ {"status":"ok"} และ POS2 status มี status: ready; status ของ POS2 อย่างเดียวไม่ได้ตรวจฐานข้อมูล ต้องทดสอบ login และเปิดบิลด้วย
+`/api/health` ควรได้ {"status":"ok"} และ `/api/pos2/health` ต้องได้ HTTP 200 พร้อม {"pos":"pos2","status":"ready"} ส่วน `/api/pos2/status` อย่างเดียวไม่ได้ตรวจฐานข้อมูล หาก readiness ตอบ 503 ให้ตรวจ logs และผล `npm run migrate`/`npm run generate` ก่อนเปิดใช้งาน จากนั้นทดสอบ login และขั้นตอนหน้าร้านตามรายการด้านล่าง
 
 ## Migration ที่เพิ่ม
 
