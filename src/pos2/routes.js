@@ -292,7 +292,18 @@ export async function mountPos2(app, db, config) {
         take: 100,
         include: { bill: { select: { tableLabel: true, version: true } } },
       });
-      res.json({ tickets });
+      // Keep photo versions separate from ticket snapshots and local checklist keys.
+      const ids = new Set(tickets.flatMap(ticket => ticket.items.map(item => item.itemId)));
+      const photos = ids.size
+        ? await db.pos2CatalogItem.findMany({
+            where: { id: { in: [...ids] }, imageVersion: { not: null } },
+            select: { id: true, imageVersion: true },
+          })
+        : [];
+      const imageUrls = Object.fromEntries(
+        photos.map(item => [item.id, presentCatalogItem(item).imageUrl]),
+      );
+      res.json({ tickets, imageUrls });
     }),
   );
   router.patch(

@@ -2,16 +2,38 @@ import { z } from 'zod';
 import { fail, performOperation } from './service.js';
 
 export function summarize(bills, changes = []) {
-  const result = { count: bills.length, totalSatang: 0, cashSatang: 0, transferSatang: 0, adjustmentSatang: 0 };
+  const result = {
+    count: bills.length,
+    cashBillCount: 0,
+    transferBillCount: 0,
+    mixedBillCount: 0,
+    totalSatang: 0,
+    cashSatang: 0,
+    transferSatang: 0,
+    cashReceivedSatang: 0,
+    cashChangeSatang: 0,
+    cashAdjustmentSatang: 0,
+    adjustmentSatang: 0,
+  };
   for (const bill of bills) {
     const total = bill.paidTotalSatang ?? bill.totalSatang;
+    // Use the original payment. Later settlements belong to the shift that handled them.
+    const transfer = bill.paymentMethod === 'TRANSFER' ? total : (bill.transferSatang ?? 0);
+    const cash = total - transfer;
+    const mixed = transfer > 0 && cash > 0;
+    if (mixed) result.mixedBillCount++;
+    if (cash > 0 || bill.paymentMethod === 'CASH') result.cashBillCount++;
+    if (transfer > 0 || bill.paymentMethod === 'TRANSFER') result.transferBillCount++;
     result.totalSatang += total;
-    result.transferSatang += bill.transferSatang;
-    result.cashSatang += total - bill.transferSatang;
+    result.transferSatang += transfer;
+    result.cashSatang += cash;
+    result.cashReceivedSatang += (bill.receivedSatang ?? total) - transfer;
+    result.cashChangeSatang += bill.changeSatang ?? 0;
   }
   for (const change of changes) {
     if (!['CASH', 'TRANSFER'].includes(change.settlement)) continue;
     result.adjustmentSatang += change.differenceSatang;
+    if (change.settlement === 'CASH') result.cashAdjustmentSatang += change.differenceSatang;
     result.totalSatang += change.differenceSatang;
     result[change.settlement === 'CASH' ? 'cashSatang' : 'transferSatang'] += change.differenceSatang;
   }
@@ -25,23 +47,38 @@ export async function requireShift(tx) {
   return shift;
 }
 
+const paymentFields = {
+  paymentMethod: true, paidTotalSatang: true, totalSatang: true,
+  transferSatang: true, receivedSatang: true, changeSatang: true,
+};
+const settlementFields = { settlement: true, differenceSatang: true };
+
 async function shiftSummary(db, id) {
   const [bills, changes] = await Promise.all([
-    db.pos2Bill.findMany({ where: { shiftId: id, status: 'PAID' } }),
-    db.pos2BillChange.findMany({ where: { shiftId: id, status: 'RESOLVED' } }),
+    db.pos2Bill.findMany({ where: { shiftId: id, status: 'PAID' }, select: paymentFields }),
+    db.pos2BillChange.findMany({ where: { shiftId: id, status: 'RESOLVED' }, select: settlementFields }),
   ]);
   return summarize(bills, changes);
 }
 
 export function mountShifts(router, db, run, parseBody) {
   router.get('/shift', run(async (_req, res) => {
-    const shift = await db.pos2Shift.findUnique({ where: { activeSlot: 'STORE' } });
-    res.json({ shift, summary: shift ? await shiftSummary(db, shift.id) : null });
+    const state = await db.$transaction(async (tx) => {
+      const shift = await tx.pos2Shift.findUnique({ where: { activeSlot: 'STORE' } });
+      if (!shift) return { shift: null, summary: null };
+      const summary = await shiftSummary(tx, shift.id);
+      const openCount = await tx.pos2Bill.count({ where: { status: 'OPEN' } });
+      return { shift, summary, openCount, expectedCashSatang: shift.openingCashSatang + summary.cashSatang };
+    }, { isolationLevel: 'RepeatableRead' });
+    res.json(state);
   }));
   const amount = z.number().int().min(0).max(100000000);
   for (const closing of [false, true]) {
     const schema = closing
-      ? z.object({ key: z.string().uuid(), shiftId: z.string().uuid(), countedCashSatang: amount, note: z.string().trim().max(500) }).strict()
+      ? z.object({
+          key: z.string().uuid(), shiftId: z.string().uuid(), version: z.number().int().nonnegative().optional(),
+          countedCashSatang: amount, note: z.string().trim().max(500),
+        }).strict()
       : z.object({ key: z.string().uuid(), openingCashSatang: amount }).strict();
     router.post(`/shift/${closing ? 'close' : 'open'}`, run(async (req, res) => {
       const input = parseBody(schema, req.body, res);
@@ -53,6 +90,8 @@ export function mountShifts(router, db, run, parseBody) {
         }
         const shift = await requireShift(tx);
         if (shift.id !== input.shiftId) fail(409, 'กะเปลี่ยนไป กรุณาโหลดใหม่');
+        if (input.version !== undefined && shift.version !== input.version)
+          fail(409, 'มีรายการใหม่ในกะ กรุณารีเฟรชยอดและตรวจเงินสดอีกครั้ง');
         if (await tx.pos2Bill.count({ where: { status: 'OPEN' } })) fail(409, 'ยังมีบิลเปิดอยู่ กรุณาปิดบิลทั้งหมดก่อนปิดกะ');
         const summary = await shiftSummary(tx, shift.id);
         const expectedCashSatang = shift.openingCashSatang + summary.cashSatang;
@@ -85,8 +124,8 @@ export function mountReports(app, db, run) {
     const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
     const where = { status: 'PAID', paidAt: range };
     const [payments, changes, bills, total, openCount, shifts] = await Promise.all([
-      db.pos2Bill.findMany({ where, select: { paidTotalSatang: true, totalSatang: true, transferSatang: true } }),
-      db.pos2BillChange.findMany({ where: { status: 'RESOLVED', resolvedAt: range, settlement: { in: ['CASH', 'TRANSFER'] } } }),
+      db.pos2Bill.findMany({ where, select: paymentFields }),
+      db.pos2BillChange.findMany({ where: { status: 'RESOLVED', resolvedAt: range, settlement: { in: ['CASH', 'TRANSFER'] } }, select: settlementFields }),
       db.pos2Bill.findMany({ where, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * 20, take: 20 }),
       db.pos2Bill.count({ where }),
       db.pos2Bill.count({ where: { status: 'OPEN' } }),
